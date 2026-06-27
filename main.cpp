@@ -15,10 +15,6 @@
 #include <errno.h>
 #include <cstring>
 
-#include <openssl/evp.h>
-#include <openssl/buffer.h>
-#include <openssl/rand.h>
-
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -28,90 +24,30 @@
 #include <signal.h>
 
 #include "logger/logger.h"
+#include "crypto/crypto.h"
 
-#define PORT = "33423"
-#define BACKLOG = 10
-
-std::string encrypt_base64(const std::vector<char>& image_data, const std::string& key) {
-    Logger::getInstance().log(LogLevel::DEBUG, "Encrypting...");
-
-    unsigned char aes_key[32];
-    std::memset(aes_key, 0, sizeof(aes_key));
-    std::memcpy(aes_key, key.data(), std::min(key.size(), sizeof(aes_key)));
-
-    unsigned char iv[16];
-    if(RAND_bytes(iv, sizeof(iv)) != 1) {
-        Logger::getInstance().log(LogLevel::ERR, "Error generating iv encryptation");
-        return "";
-    }
-
-    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
-    if (!ctx) return "";
-
-    if (EVP_EncryptInit_ex(ctx.get(), EVP_aes_256_cbc(), nullptr, aes_key, iv) != 1) {
-        Logger::getInstance().log(LogLevel::ERR, "Error when initialing cipherer AES.");
-        return "";
-    }
-
-    std::vector<unsigned char> ciphertext(image_data.size() + EVP_MAX_BLOCK_LENGTH);
-    int len = 0;
-    int ciphertext_len = 0;
-
-    if (EVP_EncryptUpdate(ctx.get(), ciphertext.data(), &len, reinterpret_cast<const unsigned char*>(image_data.data()), image_data.size()) != 1) {
-        return "";
-    }
-    ciphertext_len = len;
-
-    if (EVP_EncryptFinal_ex(ctx.get(), ciphertext.data() + len, &len) != 1) {
-        return "";
-    }
-    ciphertext_len += len;
-    ciphertext.resize(ciphertext_len);
-
-    std::vector<unsigned char> iv_plus_ciphertext;
-    iv_plus_ciphertext.insert(iv_plus_ciphertext.end(), iv, iv + sizeof(iv));
-    iv_plus_ciphertext.insert(iv_plus_ciphertext.end(), ciphertext.begin(), ciphertext.end());
-
-    Logger::getInstance().log(LogLevel::INFO, "Criptography done. Coding to Base64...");
-
-    std::unique_ptr<BIO, decltype(&BIO_free_all)> b64(BIO_new(BIO_f_base64()), BIO_free_all);
-    BIO* bio_mem = BIO_new(BIO_s_mem());
-    BIO_push(b64.get(), bio_mem);
-
-    BIO_set_flags(b64.get(), BIO_FLAGS_BASE64_NO_NL);
-
-    BIO_write(b64.get(), iv_plus_ciphertext.data(), iv_plus_ciphertext.size());
-    BIO_flush(b64.get());
-
-    BUF_MEM* buffer_ptr;
-    BIO_get_mem_ptr(b64.get(), &buffer_ptr);
-
-    std::string base64_result(buffer_ptr->data, buffer_ptr->length);
-    return base64_result;
-}
+#define PORT "33423"
 
 void sigchld_handler(int s) {
+    (void)s; 
     int saved_errno = errno;
     while(waitpid(-1, NULL, WNOHANG) > 0);
     errno = saved_errno;
 }
 
-// IPV4 and IPV6 
+// IPV4 and IPV6 address parser
 void *get_in_addr(struct sockaddr *sa) {
-    if (sa-> sa_family == AF_INET) {
-        return &(((struct sockaddr_in*)sa)-> sin_addr);
+    if (sa->sa_family == AF_INET) {
+        return &(((struct sockaddr_in*)sa)->sin_addr);
     }
-
-    return &(((struct sockaddr_in6*)sa)-> sin6_addr);
+    return &(((struct sockaddr_in6*)sa)->sin6_addr);
 }
 
-int main(int argc, char** argv) {
-    int sockfd, new_fd;
+int main() {
+    int sockfd = -1, new_fd;
     
-    struct addrinfo hints, *servinfo, *p; // infos of address
-    struct sockaddr_storage their_sock; // literally just storage informations
-
-    socklen_t, sin_size;
+    struct addrinfo hints, *servinfo = nullptr, *p = nullptr; 
+    struct sockaddr_storage their_sock; 
 
     struct sigaction sa;
 
@@ -120,29 +56,126 @@ int main(int argc, char** argv) {
     int rv;
     
     memset(&hints, 0, sizeof hints);
-    
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
 
     if ((rv = getaddrinfo(NULL, PORT, &hints, &servinfo)) != 0) {
-        fprintf(stderr, "getaddrinfo: %s\n",
-        gai_strerror(rv));
-        
+        std::string err_msg = "getaddrinfo error: " + std::string(gai_strerror(rv));
+        Logger::getInstance().log(LogLevel::ERR, err_msg);
         return 1;
     }
 
-    // implement................................................................ : (
+    // loop through all the results and bind to the first we can
+    for (p = servinfo; p != NULL; p = p->ai_next) {
+        sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (sockfd == -1) {
+            continue;
+        }
 
+        if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yeah, sizeof(int)) == -1) {
+            Logger::getInstance().log(LogLevel::ERR, "Error on setsockopt");
+            close(sockfd);
+            freeaddrinfo(servinfo);
+            return 1;
+        }
 
-    // Encryptation, later i gonna implement this to socket, for now is this.
-    // std::vector<char> test_image_data = {'H', 'e', 'l', 'l', 'o', 'W', 'o', 'r', 'l', 'd', '1', '2', '3'}; // Just mock data okay? SO U NEED TO IMPLEMENT .env SUPPORT! TODO:
-    // std::string secret_key = "MY_SECRET_KEY_BLA_BLE_BLU"; // Same thing, if u want this scalable do u need implement this support!!! TODO:
-    
-    // std::string final_result = encrypt_base64(test_image_data, secret_key);
-    // std::cout << "\n[Rusult good to receive socket]:\n" << final_result << "\n" << std::endl;
-    
-    Logger::getInstance().log(LogLevel::INFO, "Waiting connection in port 12012...");
-    
+        if (bind(sockfd, p->ai_addr, p->ai_addrlen) == -1) {
+            close(sockfd);
+            continue;
+        }
+
+        break; 
+    }
+
+    if (p == NULL) {
+        Logger::getInstance().log(LogLevel::ERR, "Server failed to bind to any address");
+        if (servinfo) freeaddrinfo(servinfo);
+        return 1;
+    }
+
+    freeaddrinfo(servinfo); 
+
+    if (listen(sockfd, 10) == -1) {
+        Logger::getInstance().log(LogLevel::ERR, "Error on listen");
+        return 1;
+    }
+
+    // reap all dead processes safely
+    sa.sa_handler = sigchld_handler; 
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    if (sigaction(SIGCHLD, &sa, NULL) == -1) {
+        Logger::getInstance().log(LogLevel::ERR, "Error on sigaction");
+        return 1;
+    }
+
+    Logger::getInstance().log(LogLevel::INFO, "Server running and waiting connections on port " PORT "...");
+
+    while(1) {
+        socklen_t sin_size = sizeof their_sock;
+        new_fd = accept(sockfd, (struct sockaddr *)&their_sock, &sin_size);
+        if (new_fd == -1) {
+            continue;
+        }
+
+        inet_ntop(their_sock.ss_family, get_in_addr((struct sockaddr *)&their_sock), s, sizeof s);
+        Logger::getInstance().log(LogLevel::INFO, "Connection accepted from " + std::string(s));
+
+        if (!fork()) { 
+            close(sockfd); 
+
+            std::vector<char> received_buffer;
+            char rx_buf[1024];
+            ssize_t numbytes;
+
+            Logger::getInstance().log(LogLevel::INFO, "Receiving image stream data from client...");
+
+            // read incoming stream chunks until client signals shutdown
+            while ((numbytes = recv(new_fd, rx_buf, sizeof(rx_buf), 0)) > 0) {
+                received_buffer.insert(received_buffer.end(), rx_buf, rx_buf + numbytes);
+            }
+
+            if (numbytes == -1) {
+                Logger::getInstance().log(LogLevel::ERR, "Error reading payload data from socket.");
+                close(new_fd);
+                exit(1);
+            }
+
+            Logger::getInstance().log(LogLevel::INFO, "Payload completely received. bytes: " + std::to_string(received_buffer.size()));
+
+            if (!received_buffer.empty()) {
+                // handle cryptographic transformation via module interface
+                std::string secret_key = "MY_SECRET_KEY_BLA_BLE_BLU"; 
+                std::string base64_result = encrypt_base64(received_buffer, secret_key);
+
+                if (!base64_result.empty()) {
+                    // stream cipher text back to the client
+                    size_t total_sent = 0;
+                    size_t msg_len = base64_result.length();
+                    
+                    while (total_sent < msg_len) {
+                        ssize_t bytes_sent = send(new_fd, base64_result.c_str() + total_sent, msg_len - total_sent, 0);
+                        if (bytes_sent == -1) {
+                            Logger::getInstance().log(LogLevel::ERR, "Failed to transmit payload back to client.");
+                            break;
+                        }
+                        total_sent += bytes_sent;
+                    }
+                    Logger::getInstance().log(LogLevel::INFO, "Ciphertext returned successfully.");
+                } else {
+                    Logger::getInstance().log(LogLevel::ERR, "Encryption routine returned an empty buffer.");
+                }
+            } else {
+                Logger::getInstance().log(LogLevel::WARNING, "Received empty buffer block from client.");
+            }
+
+            close(new_fd);
+            exit(0);       
+        }
+        
+        close(new_fd); 
+    }
+
     return 0;
 }
