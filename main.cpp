@@ -23,16 +23,25 @@
 #include <arpa/inet.h>
 #include <signal.h>
 
+#include "dotenv.h" 
 #include "logger/logger.h"
 #include "crypto/crypto.h"
-
-#define PORT "33423"
 
 void sigchld_handler(int s) {
     (void)s; 
     int saved_errno = errno;
     while(waitpid(-1, NULL, WNOHANG) > 0);
     errno = saved_errno;
+}
+
+inline std::string get_port() {
+    const char* port = std::getenv("PORT");
+    return port ? port : "33423";
+}
+
+inline std::string get_secret_key() {
+    const char* secret_key = std::getenv("SECRET_KEY");
+    return secret_key ? secret_key : "DEFAULT_SECRET_PLS_CHANGE_ME";
 }
 
 // IPV4 and IPV6 address parser
@@ -44,6 +53,8 @@ void *get_in_addr(struct sockaddr *sa) {
 }
 
 int main() {
+    dotenv::init(); 
+
     int sockfd = -1, new_fd;
     
     struct addrinfo hints, *servinfo = nullptr, *p = nullptr; 
@@ -60,7 +71,7 @@ int main() {
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
 
-    if ((rv = getaddrinfo(NULL, PORT, &hints, &servinfo)) != 0) {
+    if ((rv = getaddrinfo(NULL, get_port().c_str(), &hints, &servinfo)) != 0) {
         std::string err_msg = "getaddrinfo error: " + std::string(gai_strerror(rv));
         Logger::getInstance().log(LogLevel::ERR, err_msg);
         return 1;
@@ -110,7 +121,7 @@ int main() {
         return 1;
     }
 
-    Logger::getInstance().log(LogLevel::INFO, "Server running and waiting connections on port " PORT "...");
+    Logger::getInstance().log(LogLevel::INFO, std::string("Server running and waiting connections on port ") + get_port() + "...");
 
     while(1) {
         socklen_t sin_size = sizeof their_sock;
@@ -146,7 +157,7 @@ int main() {
 
             if (!received_buffer.empty()) {
                 // handle cryptographic transformation via module interface
-                std::string secret_key = "MY_SECRET_KEY_BLA_BLE_BLU"; 
+                std::string secret_key = get_secret_key().c_str();
                 std::string base64_result = encrypt_base64(received_buffer, secret_key);
 
                 if (!base64_result.empty()) {

@@ -18,10 +18,8 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 
+#include "dotenv.h"
 #include "logger/logger.h"
-
-#define PORT "33423"
-#define SERVER_IP "127.0.0.1"
 
 std::vector<char> load_image(const std::string& filename) {
     std::ifstream file(filename, std::ios::binary | std::ios::ate);
@@ -41,6 +39,17 @@ std::vector<char> load_image(const std::string& filename) {
 }
 
 int main() {
+    dotenv::init();
+
+    std::string server_ip = [] {
+        const char* v = std::getenv("SERVER_IP");
+        return v ? v : "127.0.0.1";
+    }();
+    std::string port = [] {
+        const char* v = std::getenv("CLIENT_PORT");
+        return v ? v : "33423";
+    }();
+
     int sockfd;
     struct addrinfo hints, *servinfo, *p;
     int rv;
@@ -56,7 +65,7 @@ int main() {
     hints.ai_family = AF_UNSPEC;     // IPv4 and IPv6
     hints.ai_socktype = SOCK_STREAM; // TCP
 
-    if ((rv = getaddrinfo(SERVER_IP, PORT, &hints, &servinfo)) != 0) {
+    if ((rv = getaddrinfo(server_ip.c_str(), port.c_str(), &hints, &servinfo)) != 0) {
         std::string err_msg = "getaddrinfo error: " + std::string(gai_strerror(rv));
         Logger::getInstance().log(LogLevel::ERR, err_msg);
         return 1;
