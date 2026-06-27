@@ -2,14 +2,28 @@ CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra
 LIBS = -lssl -lcrypto
 
-TARGET = build/tcp
+BUILD_DIR = build
 
-SRC = main.cpp logger/logger.cpp
+SERVER_TARGET = $(BUILD_DIR)/server
+CLIENT_TARGET = $(BUILD_DIR)/client
 
-all: $(TARGET)
+LOGGER_SRC = logger/logger.cpp
+CRYPTO_SRC = crypto/crypto.cpp
 
-$(TARGET): $(SRC)
-	$(CXX) $(CXXFLAGS) $(SRC) -o $(TARGET) $(LIBS)
+SERVER_SRC = main.cpp $(LOGGER_SRC) $(CRYPTO_SRC)
+CLIENT_SRC = client.cpp $(LOGGER_SRC)
+
+all: $(SERVER_TARGET) $(CLIENT_TARGET)
+
+$(SERVER_TARGET): $(SERVER_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SERVER_SRC) -o $(SERVER_TARGET) $(LIBS)
+
+$(CLIENT_TARGET): $(CLIENT_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(CLIENT_SRC) -o $(CLIENT_TARGET)
 
 clean:
-	rm -f $(TARGET)
+	rm -rf $(BUILD_DIR)
+
+.PHONY: all clean
