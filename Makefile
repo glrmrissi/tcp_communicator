@@ -2,7 +2,7 @@ CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra
 LIBS = -lssl -lcrypto
 
-TARGET = tcp
+TARGET = build/tcp
 
 SRC = main.cpp logger/logger.cpp
 
